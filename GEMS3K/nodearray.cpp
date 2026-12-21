@@ -276,7 +276,7 @@ bool TNodeArray::CalcIPM_Node(const TestModeGEMParam& modeParam, TNode* wrkNode,
 
             if(diffile){
                 // write to file here
-                diffile->error("nError reported from GEMS3K module: {}", err_msg);
+                diffile->error("Error reported from GEMS3K module: {}", err_msg);
             }
         }
     }
@@ -338,6 +338,7 @@ void TNodeArray::RunGEM( long int Mode, int nNodes, DATABRPTR* nodeArray, long i
 long int  TNodeArray::GEM_init( const char* ipmfiles_lst_name,
                                 const char* dbrfiles_lst_name, long int* nodeTypes, bool getNodT1)
 {
+    resetOutsideWarning();
     auto ret = calcNode->GEM_init( ipmfiles_lst_name );
     if( ret )
         return ret;
@@ -392,6 +393,7 @@ long TNodeArray::GEM_init(std::string dch_json, std::string ipm_json, std::vecto
         calcNode->ipmlog_error = "empty input dbr data";
         return 1;
     }
+    resetOutsideWarning();
     auto ret = calcNode->GEM_init(dch_json, ipm_json, dbr_json[0]);
     if( ret )
         return ret;
@@ -653,7 +655,7 @@ std::string TNodeArray::genGEMS3KInputFiles(  const std::string& filepath, Proce
     calcNode->current_output_set_name = generator.get_name();
 
     if( !generator.create_dir() ) {
-        ("Error create directory "+generator.get_dir(), 0);
+        message("Error create directory "+generator.get_dir(), 0);
         return "";
     }
     // open *-dat.lst

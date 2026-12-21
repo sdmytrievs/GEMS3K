@@ -29,6 +29,11 @@
 #include <spdlog/spdlog.h>
 
 /// Default logger for gems3k library
+/// The logger with this name: the one already registered, or a new one that writes to stdout in color.
+/// Two copies of GEMS3K in one process (for example a static copy in one Python module and the shared
+/// library in another) share the spdlog registry; creating a logger name twice would throw.
+std::shared_ptr<spdlog::logger> gems3k_logger(const std::string& name);
+
 extern std::shared_ptr<spdlog::logger> gems_logger;
 
 extern const std::string _GEMIPM_version_stamp;
@@ -72,7 +77,22 @@ struct TFatalError:
 
 
 [[ noreturn ]]  void Error ( const std::string& title, const std::string& message );
+/// Writes an error text to the log at error level, as Error() does, without throwing.
+void LogError ( const std::string& title, const std::string& message );
 void ErrorIf ( bool error, const std::string& title, const std::string& message );
+/// The same for text literals: the strings are made only when the error happens.
+inline void ErrorIf ( bool error, const char* title, const char* message )
+{
+    if( error )
+        Error( title, message );
+}
+/// Above 0 while the caller handles the error itself: Error() then logs at debug instead of error.
+extern thread_local int g_errorsHandledByCaller;
+/// Set from another thread (a GUI Cancel button) to stop a running calculation at its next check.
+/// The retry loop starts no new attempt and the Optima solver ends its run; the call then ends as a failure.
+/// The caller sets it back to false before the next calculation.
+void SetCalculationCancel( bool on );
+bool CalculationCancelled();
 
 
 #endif  // VERROR_H

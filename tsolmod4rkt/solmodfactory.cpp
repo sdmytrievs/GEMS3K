@@ -25,6 +25,7 @@
 
 #include <fstream>
 #include "solmodfactory.h"
+#include "thermofun_settings.h"
 #include "jsonconfig.h"
 #include "datach_api.h"
 #include "num_methods.h"
@@ -505,6 +506,7 @@ bool SolModFactory::load_ThermoEngine(const std::string &thermo_file_or_string)
 
 #ifndef NO_THERMOFUN
     thermo_engine.reset(new ThermoFun::ThermoEngine(thermo_file_or_string));
+    thermofun_settings::configureForGems(*thermo_engine);
     TSolMod::solmod_logger->trace("Read ThermoEngine: {}", thermo_file_or_string);
     return true;
 #else
@@ -527,6 +529,8 @@ bool SolModFactory::load_all_thermodynamic_from_thermo(double TK, double PPa)
         pmp->TC = pmp->TCc = TK-C_to_K;
         // new API
         double funT = TK, funP=P*bar_to_Pa;   // T in K, P in Pa
+        // the steam calls get the input P (0 = saturation): the liquid calls write Psat into funP
+        double funPg = funP, funPge = funP;
 
         DATACH  *dCH = CSD;
 
@@ -554,15 +558,9 @@ bool SolModFactory::load_all_thermodynamic_from_thermo(double TK, double PPa)
             auto water_props = thermo_engine->propertiesSolvent(funT, funP, h2o_key);
             auto water_electro = thermo_engine->electroPropertiesSolvent(funT, funP, h2o_key);
 
-            auto water_vapor = thermo_engine->database().getSubstance(h2o_key);
-            water_vapor.setMethod_P( ThermoFun::MethodCorrP_Thrift::type::CPM_GAS);
-
-            ThermoFun::Database db2;
-            db2.addSubstance(water_vapor);
-
-            ThermoFun::ThermoEngine te2(db2);
-            auto water_gas_props = te2.propertiesSolvent(funT, funP, h2o_key);
-            auto water_gas_electro = te2.electroPropertiesSolvent(funT, funP, h2o_key);
+            // Steam: the water record in the vapour state
+            auto water_gas_props = thermo_engine->propertiesSolvent(funT, funPg, h2o_key, 1);
+            auto water_gas_electro = thermo_engine->electroPropertiesSolvent(funT, funPge, h2o_key, 1);
             pmp->denW[0] = water_props.density.val/1e3;
             pmp->epsW[0] = water_electro.epsilon.val;
             pmp->denW[1] = water_props.densityT.val/1e3;
@@ -613,12 +611,12 @@ bool SolModFactory::load_all_thermodynamic_from_thermo(double TK, double PPa)
             // depending on the presence of these arrays in DATACH and Multi structures
             for( j=jb; j<je; j++ )
             {
-                std::string symbol = CSD->DCNL[j];
+                std::string symbol = thermofun_settings::substanceSymbol( *thermo_engine, CSD->DCNL[j], pmp->DCC[j] );
                 auto propAl    = thermo_engine->thermoPropertiesSubstance(funT, funP, symbol);
 
                 G0 = propAl.gibbs_energy.val;
-                pmp->Vol[j] = propAl.volume.val*10;
-                if( pmp->V0 ) pmp->V0[j] = propAl.volume.val/bar_to_Pa;
+                pmp->Vol[j] = propAl.volume.val * thermofun_settings::volume_to_cm3;
+                if( pmp->V0 ) pmp->V0[j] = propAl.volume.val * thermofun_settings::volume_to_cm3 * 1e-6;   // m3/mol
                 if( pmp->S0 ) pmp->S0[j] = propAl.entropy.val;
                 if( pmp->H0 ) pmp->H0[j] = propAl.enthalpy.val;
                 if( pmp->Cp0 ) pmp->Cp0[j] = propAl.heat_capacity_cp.val;

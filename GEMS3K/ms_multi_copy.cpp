@@ -29,8 +29,65 @@
 
 void TMultiBase::copyMULTI( const TMultiBase& otherMulti )
 {
+    copyMULTIData( otherMulti, true );
+}
+
+// realloc = false: copy VALUES only, into this object's existing arrays (see ms_multi.h). Every
+// multi_realloc()/alloc_*() below is skipped; the copy lengths are recomputed exactly as before.
+void TMultiBase::copyCallHistory( const TMultiBase& o )
+{
+    DUL_preScale_ = o.DUL_preScale_;  DUL_postScale_ = o.DUL_postScale_;
+    DLL_preScale_ = o.DLL_preScale_;  DLL_postScale_ = o.DLL_postScale_;
+    PUL_preScale_ = o.PUL_preScale_;  PUL_postScale_ = o.PUL_postScale_;
+    kinDegenWarned_ = o.kinDegenWarned_;
+    absentIdxState_ = o.absentIdxState_;
+    absentIdxBelow_ = o.absentIdxBelow_;
+    absentIdxValid_ = o.absentIdxValid_;
+    smoothPrevD_ = o.smoothPrevD_;
+    smoothPrevIT_ = o.smoothPrevIT_;
+    smoothFlips_ = o.smoothFlips_;
+    smoothC8Phase_ = o.smoothC8Phase_;
+    smoothC8_ = o.smoothC8_;
+    prevBulkMol_ = o.prevBulkMol_;
+    prevTC_ = o.prevTC_;
+    prevP_ = o.prevP_;
+    prevDulPositive_ = o.prevDulPositive_;
+    warmInputChanged_ = o.warmInputChanged_;
+    determinacyPhases_ = o.determinacyPhases_;
+    optima_want_sensitivity = o.optima_want_sensitivity;
+    optima_dndb = o.optima_dndb;
+    optima_dndb_rows = o.optima_dndb_rows;
+    optima_dndb_cols = o.optima_dndb_cols;
+    phfTwin = o.phfTwin;
+    phfFired = o.phfFired;
+    insBudgetTried = o.insBudgetTried;
+    pssInserted = o.pssInserted;
+    pssUndone = o.pssUndone;
+    copyDefChecked = o.copyDefChecked;
+    copySwapRejFrom = o.copySwapRejFrom;
+    copySwapRejTo = o.copySwapRejTo;
+    copySwapRejSkips = o.copySwapRejSkips;
+    optima_disable_smoothing = o.optima_disable_smoothing;
+    optima_hop_leg = o.optima_hop_leg;
+    optima_soft_unconverged = o.optima_soft_unconverged;
+    optima_reference_call = o.optima_reference_call;
+    prev_scfact = o.prev_scfact;
+    hop_split = o.hop_split;
+    ipmKktRescues = o.ipmKktRescues;
+    trace_growth_stuck = o.trace_growth_stuck;
+    trace_growth_note = o.trace_growth_note;
+    activity_mismatch = o.activity_mismatch;
+    phase_floor_parked = o.phase_floor_parked;
+    zeroed_floor_amount = o.zeroed_floor_amount;
+    warm_floor_seed = o.warm_floor_seed;
+    warm_pin_ratio = o.warm_pin_ratio;
+}
+
+void TMultiBase::copyMULTIData( const TMultiBase& otherMulti, bool realloc )
+{
     MULTI* otherPM = otherMulti.pmp;
     pa_standalone = otherMulti.pa_standalone;  
+    elementsOfInterest = otherMulti.elementsOfInterest;
     //static values
     copyValues(pm.stkey, otherPM->stkey, sizeof(char)*(EQ_RKLEN+5));
     copyValues( &pm.N, &otherPM->N, 39);
@@ -47,7 +104,8 @@ void TMultiBase::copyMULTI( const TMultiBase& otherMulti )
     PSigm_ = otherMulti.PSigm_;
 
     get_PAalp_PSigm( PAalp, PSigm);
-    multi_realloc( PAalp, PSigm );
+    if( realloc )
+        multi_realloc( PAalp, PSigm );
 
     //dynamic values
 
@@ -121,10 +179,10 @@ void TMultiBase::copyMULTI( const TMultiBase& otherMulti )
     }
 
     // Part 2  not requited arrays
+    copyValues( pm.BFC, otherPM->BFC, pm.N);   // allocated also when there is no solution phase
     if( pm.FIs > 0 && pm.Ls > 0 )
     {
         copyValues( pm.BF, otherPM->BF, pm.FIs*pm.N);
-        copyValues( pm.BFC, otherPM->BFC, pm.N);
         copyValues(pm.XFA, otherPM->XFA, pm.FIs);
         copyValues(pm.YFA, otherPM->YFA, pm.FIs);
         copyValues(pm.PUL, otherPM->PUL, pm.FIs);
@@ -221,15 +279,18 @@ void TMultiBase::copyMULTI( const TMultiBase& otherMulti )
         long int PhLinSum, lPhcSum;
         getLsPhlsum( PhLinSum,lPhcSum );
 
-        alloc_IPx(LsIPxSum);
-        alloc_PMc(LsModSum);
-        alloc_DMc(LsMdcSum);
-        alloc_MoiSN(LsMsnSum);
-        alloc_SitFr(LsSitSum);
-        alloc_DQFc(DQFcSum);
-        //       pm.rcpc = new double[rcpcSum];
-        alloc_PhLin(PhLinSum);
-        alloc_lPhc(lPhcSum);
+        if( realloc )
+        {
+            alloc_IPx(LsIPxSum);
+            alloc_PMc(LsModSum);
+            alloc_DMc(LsMdcSum);
+            alloc_MoiSN(LsMsnSum);
+            alloc_SitFr(LsSitSum);
+            alloc_DQFc(DQFcSum);
+            //       pm.rcpc = new double[rcpcSum];
+            alloc_PhLin(PhLinSum);
+            alloc_lPhc(lPhcSum);
+        }
 
         copyValues(pm.IPx, otherPM->IPx, LsIPxSum);
         copyValues(pm.PMc, otherPM->PMc, LsModSum);
@@ -257,12 +318,15 @@ void TMultiBase::copyMULTI( const TMultiBase& otherMulti )
         long int IsoPcSum, xSMdSum;
         getLsISmosum( IsoCtSum,IsoScSum,IsoPcSum, xSMdSum );
 
-        alloc_xSMd(xSMdSum);
-        alloc_IsoPc(IsoPcSum);
-        alloc_IsoSc(IsoScSum);
-        alloc_IsoCt(IsoCtSum);
-        alloc_EImc(EImcSum);
-        alloc_mCDc(mCDcSum);
+        if( realloc )
+        {
+            alloc_xSMd(xSMdSum);
+            alloc_IsoPc(IsoPcSum);
+            alloc_IsoSc(IsoScSum);
+            alloc_IsoCt(IsoCtSum);
+            alloc_EImc(EImcSum);
+            alloc_mCDc(mCDcSum);
+        }
 
         copyValues(  pm.xSMd, otherPM->xSMd, xSMdSum);
         copyValues(  pm.IsoPc,  otherPM->IsoPc,  IsoPcSum);
@@ -287,14 +351,17 @@ void TMultiBase::copyMULTI( const TMultiBase& otherMulti )
         long int rpConCSum, apConCSum, AscpCSum;
         getLsKinsum( xSKrCSum, ocPRkC_feSArC_Sum, rpConCSum, apConCSum, AscpCSum );
 
-        alloc_xSKrC(xSKrCSum);
-        alloc_ocPRkC(ocPRkC_feSArC_Sum);
-        alloc_feSArC(ocPRkC_feSArC_Sum);
-        alloc_rpConC(rpConCSum);
-        alloc_apConC(apConCSum);
-        alloc_AscpC(AscpCSum);
-        alloc_UMpcC(UMpcSum);
-        alloc_xICuC(xICuCSum);
+        if( realloc )
+        {
+            alloc_xSKrC(xSKrCSum);
+            alloc_ocPRkC(ocPRkC_feSArC_Sum);
+            alloc_feSArC(ocPRkC_feSArC_Sum);
+            alloc_rpConC(rpConCSum);
+            alloc_apConC(apConCSum);
+            alloc_AscpC(AscpCSum);
+            alloc_UMpcC(UMpcSum);
+            alloc_xICuC(xICuCSum);
+        }
 
         copyValues( pm.xSKrC, otherPM->xSKrC, xSKrCSum);
         copyValues( &pm.ocPRkC[0][0],  &otherPM->ocPRkC[0][0],  ocPRkC_feSArC_Sum*2);
@@ -339,6 +406,11 @@ void TMultiBase::multi_realloc( char PAalp, char PSigm )
     long int ii, jj ;
     if( pm.N < 2 || pm.L < 2 || pm.FI < 1 )
         Error( "Multi", "pm.N < 2 || pm.L < 2 || pm.FI < 1" );
+
+    // The phase models keep pointers into the arrays allocated below, so they are made again
+    Free_TSolMod();
+    Free_TSorpMod();
+    Free_TKinMet();
 
     // Part 1
     // need  always to alloc vectors
@@ -547,7 +619,10 @@ void TMultiBase::multi_realloc( char PAalp, char PSigm )
     else
     {
         pm.BF = 0;
-        pm.BFC = 0;
+        // the element totals of the solid phases are used also when no solution phase exists
+        pm.BFC = new double[pm.N];
+        for( ii=0; ii<pm.N; ii++ )
+            pm.BFC[ii] = 0.0;
         pm.XFA = 0;
         pm.YFA = 0;
         pm.PUL = 0;

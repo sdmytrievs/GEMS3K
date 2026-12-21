@@ -27,10 +27,13 @@
 //-------------------------------------------------------------------
 //
 
+#include "gems3k_timing.h"
 #include "ms_multi.h"
 #include "activities.h"
 #include "kinetics.h"
 #include "v_service.h"
+#include <exception>
+thread_local bool g_tpChangedCall = false;   // this call has new temperature or pressure (or a new system)
 
 /// Calculation of LPP-based automatic initial approximation of the primal vector x.
 /// Use the modified simplex method with two-side constraints on x
@@ -58,9 +61,12 @@ void TMultiBase::AutoInitialApproximation( )
         EPS = base_param()->EPS; //  13.10.00  KC  DK
         GZ = 1./EPS;
 
+        // pa_PsscLimitBounds 2: in a system of pure phases only, this start is the answer, so it must keep the upper limits
+        bool limStart = base_param()->PsscLimitBounds >= 2;
+        for( long int kk = 0; kk < pm.FI && limStart; kk++ ) if( pm.L1[kk] > 1 ) limStart = false;
         T=0; // Calcuation of all non-zero values in A and G arrays
         for(i=0;i<pm.L;i++)
-            if(fabs(pm.G[i])>1E-19)
+            if(fabs(pm.G[i])>1E-19 || ( limStart && pm.DUL[i] < EPS ))
                 T++;
         for(j=0;j<pm.N;j++)
             for(i=0;i<pm.L;i++)
@@ -74,6 +80,9 @@ void TMultiBase::AutoInitialApproximation( )
         {
             DN[i]=pm.DLL[i];
             DU[i]=/*1e+6;//*/pm.DUL[i];
+            // An upper bound below EPS becomes 0 in SolveSimplex(), which means no bound there: EPS keeps it a bound
+            // (pa_PsscLimitBounds 2; the start is then clipped to the species' own limit).
+            if( limStart && DU[i] < EPS && DU[i] >= DN[i] ) DU[i] = std::max( EPS, DN[i] + EPS );
         }
 
         // for(i=Q;i<Q+pm.N;i++) DU[i]=0.;
@@ -93,12 +102,18 @@ void TMultiBase::AutoInitialApproximation( )
         for(j=0;j<pm.N;j++)
             B1[j]=pm.B[j];
         k=-1;
+        // pa_PsscLimitBounds 2: a species whose upper limit is below EPS is made unattractive, so the start uses it only when
+        // nothing else can hold its elements (an upper bound that small is not a bound for SolveSimplex()).
+        std::vector<double> Gs( pm.G, pm.G + pm.L );
+        if( limStart )
+            for( i = 0; i < pm.L; i++ )
+                if( pm.DUL[i] < EPS ) Gs[(size_t)i] += 1e4 * ( 1. + fabs( pm.G[i] ) );
         for(i=0;i<pm.L;i++)
         {  // Loading non-zero values
-            if(fabs(pm.G[i])>1E-19)
+            if(fabs(Gs[(size_t)i])>1E-19)
             {
                 k++;
-                AA1[k]=-pm.G[i];
+                AA1[k]=-Gs[(size_t)i];
                 NMB[i]=k+1;
             }
             else NMB[i]=k+2;
@@ -135,15 +150,15 @@ void TMultiBase::AutoInitialApproximation( )
         if( STR) delete[]STR;
         if( NMB) delete[]NMB;
     }
-    catch( TError& xcpt )
-    {
+    catch( ... )
+    {   // any error, also a failed allocation: free the work arrays and pass the same error on
         if( DN) delete[]DN;
         if( DU) delete[]DU;
         if( AA1) delete[]AA1;
         if( B1) delete[]B1;
         if( STR) delete[]STR;
         if( NMB) delete[]NMB;
-        Error( xcpt.title, xcpt.mess );
+        throw;      // same error, already logged once
     }
 }
 
@@ -494,7 +509,7 @@ FINISH: FIN( EPS, M, N, STR, NMB, BASE, UND, UP, U, AA1, A, Q, &ITER);
         if( A) delete[]A;
         if( Q) delete[]Q;
         if( BASE) delete[]BASE;
-        Error( xcpt.title, xcpt.mess);
+        throw;      // same error, already logged once
     }
 
     // Done
@@ -505,46 +520,81 @@ FINISH: FIN( EPS, M, N, STR, NMB, BASE, UND, UP, U, AA1, A, Q, &ITER);
 /// Main call to GEM IPM calculation of equilibrium state in MULTI
 /// (with internal re-scaling of the system).
 //
-double TMultiBase::CalculateEquilibriumState(  long int& NumIterFIA, long int& NumIterIPM )
+extern thread_local unsigned long g_balanceQrEpoch;   // ipm_main.cpp
+
+void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
+
+extern thread_local bool g_phasePropsDone;   // ipm_chemical3.cpp
+
+double TMultiBase::CalculateEquilibriumState(  long int& NumIterFIA, long int& NumIterIPM, bool runKinetics )
 {
+  gems3k_timing::Scope timing( gems3k_timing::Native );
+  gems3k_clear_tpd_memo_outside_gem_run();
   double ScFact=1.;
+  // the integral properties of the solution phases of the answer, also on paths that end before the final activity step
+  g_phasePropsDone = false;
+  struct PhasePropsAtExit { TMultiBase* m; const double* sc; int ex = std::uncaught_exceptions();
+      ~PhasePropsAtExit() { if( std::uncaught_exceptions() == ex ) { m->PhasePropertiesAtExit(); m->SaturationIndexesAtExit( *sc ); } } } phasePropsAtExit{ this, &ScFact };
 
   InitalizeGEM_IPM_Data();
+  g_balanceQrEpoch++;   // a new solve: the balance-step QR factor is made again
+  trace_growth_stuck = false;
+  activity_mismatch = false;
+  phase_floor_parked.clear();
+  warm_floor_seed.swap( zeroed_floor_amount );   // read by the warm start in GEM_IPM_InitialApproximation()
+  zeroed_floor_amount.clear();
+
+    // Redundant species are held at zero for this call only (ExcludeRedundantDCs, ipm_main.cpp);
+    // the guard restores their metastability settings on every exit, exceptions included.
+    const std::vector<RedundantDCHold> redundantHeld = ExcludeRedundantDCs();
+    struct RedundantRestore {
+        TMultiBase* self; const std::vector<RedundantDCHold>& held;
+        ~RedundantRestore() { self->RestoreRedundantDCs( held ); }
+    } redundantRestore{ this, redundantHeld };
 
   pm.t_start = clock();
   pm.t_end = pm.t_start;
   pm.t_elap_sec = 0.0;
   pm.ITF = pm.ITG = 0;
 
- // New: Run of TKinMet class library
-  ipm_logger->trace("kMM: {}  ITau: {}   kTau: {}   kdT: {}", pm.pKMM, pm.ITau, pm.kTau, pm.kdT);
-  if( pm.pKMM < 2 )
-  {
-    if( pm.ITau < 0 || pm.pKMM != 1 )
-    {
-      /*  KMretCode = */ CalculateKinMet( LINK_TP_MODE ); // Re-create TKinMet class instances
-        pm.ITau = 0; pm.pKMM = 1;
-      /*  KMretCode = */ CalculateKinMet( LINK_IN_MODE ); // Initial state calculation of rates
-    }
-//    if( pm.ITau == 0 )
-//    {
-//        KMretCode = CalculateKinMet( LINK_IN_MODE ); // Initial state calculation of rates
-//    }
-    else if( pm.ITau >= 0 ) {
-      /*  KMretCode = */ CalculateKinMet( LINK_PP_MODE ); // Calculation of rates and metast.constraints at time step
-    }
-//  switch(KMretCode)
-//  {
-//        case 0L:
-//
-//  }
-//  to_text_file( "MultiDump1.txt" );   // Debugging
-  }
+  // One kinetics/metastability time step (RunKineticsStep(), ipm_chemical4.cpp), shared with
+  // the Optima entry point.
+  if( runKinetics )
+      RunKineticsStep();
 
+    // memory for the warm-input record is taken before scaling, so no allocation can fail while the system is scaled
+    prevBulkMol_.reserve( (size_t)pm.N );
+    prevDulPositive_.reserve( (size_t)pm.L );
     if( base_param()->DG > 1e-5 )
     {
         ScFact = SystemTotalMolesIC();
         ScaleSystemToInternal( ScFact );
+    }
+    prev_scfact = ScFact;   // read by a warm Optima call on this node
+    for( double& seed : warm_floor_seed )   // mol to the internal units of this solve
+        seed *= ScFact;
+    {   // did the bulk, T, P or a zero upper limit change since the previous solve (read by the warm zero check)
+        warmInputChanged_ = prevBulkMol_.size() != (size_t)pm.N || prevDulPositive_.size() != (size_t)pm.L
+                            || pm.TCc != prevTC_ || pm.Pc != prevP_;
+        prevTC_ = pm.TCc;
+        prevP_ = pm.Pc;
+        prevBulkMol_.resize( (size_t)pm.N );
+        for( long int i = 0; i < pm.N; i++ )
+        {
+            const double b = pm.B[i] / ScFact;
+            if( std::fabs( b - prevBulkMol_[(size_t)i] ) > 1e-12 * std::max( std::fabs( b ), 1e-300 ) )
+                warmInputChanged_ = true;
+            prevBulkMol_[(size_t)i] = b;
+        }
+        // a species whose upper limit goes from 0 to positive can be at 0 from the previous solve
+        prevDulPositive_.resize( (size_t)pm.L, 0 );
+        for( long int j = 0; j < pm.L; j++ )
+        {
+            const char pos = pm.DUL[j] > 0. ? 1 : 0;
+            if( pos && !prevDulPositive_[(size_t)j] )
+                warmInputChanged_ = true;
+            prevDulPositive_[(size_t)j] = pos;
+        }
     }
 
 try{
@@ -583,8 +633,11 @@ try{
             break;
         }
   }
-  catch( TError& xcpt )
+  catch( ... )
   {
+      // a failed solve leaves no answer to compare with, so the next call counts as a changed input
+      prevBulkMol_.clear();
+      g_floorSeedProbe.clear();   // the probe belongs to this solve only
 
       if( base_param()->DG > 1e-5 )
          RescaleSystemFromInternal( ScFact );
@@ -595,12 +648,27 @@ try{
       pm.t_end = clock();
       pm.t_elap_sec = double(pm.t_end - pm.t_start)/double(CLOCKS_PER_SEC);
 
-     Error( xcpt.title, xcpt.mess);
+     throw;      // same error, already logged once
   }
 
   if( base_param()->DG > 1e-5 )
        RescaleSystemFromInternal(  ScFact );
 //  to_text_file( "MultiDump3.txt" );   // Debugging
+  if( FILE* fsp = floorseed_probe_file(); fsp && !g_floorSeedProbe.empty() )
+  {
+      fprintf( fsp, "END T=%.6f b=", pm.TCc );
+      for( long int i = 0; i < pm.N; i++ ) fprintf( fsp, "%s%.10g", i ? "," : "", pm.B[i] );
+      fprintf( fsp, " itf=%ld itg=%ld pz=%ld", (long)pm.ITF, (long)pm.ITG, (long)pm.PZ );
+      for( long int j : g_floorSeedProbe )
+      {
+          if( j < 0 || j >= pm.L ) continue;
+          long int k = 0, jEnd = pm.L1[0];
+          while( j >= jEnd && k + 1 < pm.FI ) { k++; jEnd += pm.L1[k]; }
+          fprintf( fsp, " j%ld:x=%.4e,xf=%.4e,falp=%.4g", j, pm.X[j], pm.XF[k], pm.Falp ? pm.Falp[k] : 0. );
+      }
+      fprintf( fsp, "\n" );
+      g_floorSeedProbe.clear();
+  }
 
   NumIterFIA = pm.ITF;
   NumIterIPM = pm.ITG;
@@ -633,6 +701,14 @@ void TMultiBase::ScaleSystemToInternal(  double ScFact )
 {
  long int i, j, k;
 
+  // the snapshots are allocated first, so a failed allocation leaves the state unscaled
+  DUL_preScale_.assign( (size_t)pm.L, 0. );
+  DUL_postScale_.assign( (size_t)pm.L, 0. );
+  DLL_preScale_.assign( (size_t)pm.L, 0. );
+  DLL_postScale_.assign( (size_t)pm.L, 0. );
+  PUL_preScale_.assign( (size_t)pm.FIs, 0. );
+  PUL_postScale_.assign( (size_t)pm.FIs, 0. );
+
   pm.SizeFactor = ScFact;
   pm.MBX *= ScFact;
   pm.FitVar[0] *= ScFact;  // added: bugfix by DK 31.05.2010
@@ -642,13 +718,22 @@ void TMultiBase::ScaleSystemToInternal(  double ScFact )
   pm.FX  *= ScFact;
   pm.Yw  *= ScFact;  // added 08.06.10 DK
 
+  // Record the pre-scale value and the value this call leaves, per index, so
+  // RescaleSystemFromInternal() replays this decision (see DUL_preScale_).
   for( j=0; j<pm.L; j++ )
   {
+    DUL_preScale_[(size_t)j] = pm.DUL[j];
     if(	pm.DUL[j] < 1e6  )
        pm.DUL[j] *= ScFact;
+    DUL_postScale_[(size_t)j] = pm.DUL[j];
 
+    // The lower bound is recorded and restored the same way as the upper one: if only DUL were
+    // restored exactly, a caller's dul == dll pin could come back one ULP apart and be rejected
+    // by unpackDataBr() on the next call.
+    DLL_preScale_[(size_t)j] = pm.DLL[j];
     // if( pm.DLL[j] > 0.0  )
        pm.DLL[j] *= ScFact;
+    DLL_postScale_[(size_t)j] = pm.DLL[j];
 
         pm.Y[j] *= ScFact;
         pm.X[j] *= ScFact;
@@ -678,8 +763,12 @@ void TMultiBase::ScaleSystemToInternal(  double ScFact )
       pm.YFA[k] *= ScFact;
 
       if( pm.PUL )
+      {
+        PUL_preScale_[(size_t)k] = pm.PUL[k];
         if( pm.PUL[k] < 1e6  )
          pm.PUL[k] *= ScFact;
+        PUL_postScale_[(size_t)k] = pm.PUL[k];
+      }
 
       if( pm.PLL )
       // if( pm.PLL[k] > 0.0  )
@@ -721,10 +810,19 @@ void TMultiBase::RescaleSystemFromInternal(  double ScFact )
 
   for( j=0; j<pm.L; j++ )
   {
-    if(	pm.DUL[j] < 1e6  ) {
+    // An entry still holding exactly what scale-in left is restored verbatim (no
+    // multiply-then-divide rounding). An entry that has moved was written inside the scaled
+    // region (Set_DC_limits() on the warm path), in internal units, and takes the original test,
+    // as does an entry with no record.
+    if( (size_t)j < DUL_postScale_.size() && pm.DUL[j] == DUL_postScale_[(size_t)j] ) {
+       pm.DUL[j] = DUL_preScale_[(size_t)j];
+    }
+    else if(	pm.DUL[j] < 1e6  ) {
        pm.DUL[j] /= ScFact;
     }
-    // if( pm.DLL[j] > 0.0  )
+    if( (size_t)j < DLL_postScale_.size() && pm.DLL[j] == DLL_postScale_[(size_t)j] )
+       pm.DLL[j] = DLL_preScale_[(size_t)j];   // symmetric with DUL above - see the note there
+    else
        pm.DLL[j] /= ScFact;
 
         pm.Y[j] /= ScFact;
@@ -757,8 +855,12 @@ void TMultiBase::RescaleSystemFromInternal(  double ScFact )
       pm.YFA[k] /= ScFact;
 
       if( pm.PUL )
-        if( pm.PUL[k] < 1e6  )
-         pm.PUL[k] /= ScFact;
+      {
+        if( (size_t)k < PUL_postScale_.size() && pm.PUL[k] == PUL_postScale_[(size_t)k] )
+         pm.PUL[k] = PUL_preScale_[(size_t)k];     // untouched since scale-in: exact restore
+        else if( pm.PUL[k] < 1e6  )
+         pm.PUL[k] /= ScFact;                      // rewritten mid-solve, in internal units
+      }
 
       if( pm.PLL )
       // if( pm.PLL[k] > 0.0  )
@@ -778,6 +880,11 @@ void TMultiBase::RescaleSystemFromInternal(  double ScFact )
               pm.XFTS[k][j]  /= ScFact;
           }
 
+  // Single-use records: cleared, so an unpaired call falls back to the original test.
+  DUL_preScale_.clear();  DUL_postScale_.clear();
+  DLL_preScale_.clear();  DLL_postScale_.clear();
+  PUL_preScale_.clear();  PUL_postScale_.clear();
+
   pm.SizeFactor = 1.;   // using in TNode class
 }
 
@@ -794,6 +901,7 @@ void TMultiBase::InitalizeGEM_IPM_Data() // Reset internal data formerly MultiIn
 
    initalizeGEM_IPM_Data_GUI();
 
+   g_tpChangedCall = pm.pTPD < 2;   // read by the warm-absent check (pa_IpmWarmAbsent 2)
    if( pm.pTPD < 2 )
     {
         //  pm.pTPD == 0 => changed T or P;   pm.pTPD == 1 => changed system;
@@ -814,7 +922,10 @@ void TMultiBase::InitalizeGEM_IPM_Data() // Reset internal data formerly MultiIn
     {  //  Smart Initial Approximation mode
        long int j,k;
 
-       loadData( false );  // unpack SysEq record into MULTI
+       // An Optima leg that starts from the state in memory (rescue, finish, HOP/SHP) must not reload the
+       // saved record: in GEMSGUI that record can hold an earlier process step.
+       if( !optima_hop_leg )
+           loadData( false );  // unpack SysEq record into MULTI
 
      bool AllPhasesPure = true;   // Added by DK on 09.03.2010
      // checking if all phases are pure
@@ -871,8 +982,8 @@ void TMultiBase::MultiConstInit() // from MultiRemake
   pm.logYFk = -9.;
   pm.DXM = base_param()->DK;
 
-  //  ???????
-  pm.FX = 7777777.;
+  // "Total Gibbs energy not computed yet" - see kTotalGibbsEnergyUnset (ms_multi.h).
+  pm.FX = kTotalGibbsEnergyUnset;
   if( pm.pH < -15. || pm.pH > 16.  )   // Check for trash in pH - bugfix 19.06.2013
       pm.pH = pm.Eh = pm.pe = 0.0;
   pm.YMET = 0;                      // always 0.0 ????
@@ -973,6 +1084,7 @@ double TMultiBase::HelmholtzEnergy( double x )
 {
     pm.P = x;
     DC_LoadThermodynamicData(); // from lookup arrays
+    g_balanceQrEpoch++;   // the reload can rewrite pm.A
     GibbsEnergyMinimization();
     return( pm.VXc - pm.VX_ ); // VXc current value, VX_ value from key
 }
@@ -994,6 +1106,7 @@ double TMultiBase::InternalEnergy( double TC, double P )
     pm.P = P;
     pm.TC = TC;
     DC_LoadThermodynamicData(); // from lookup arrays
+    g_balanceQrEpoch++;   // the reload can rewrite pm.A
     GibbsEnergyMinimization();
     return( (pm.VXc - pm.VX_)+(pm.SXc - pm.SX_) ); // VXc current value, VX_ value from key
 }
