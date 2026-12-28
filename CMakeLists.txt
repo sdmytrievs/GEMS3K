@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.16..4.2)
 
 # Set the name of the project
-project(GEMS3K VERSION 5.4.3 LANGUAGES CXX C)
+project(GEMS3K VERSION 5.4.7 LANGUAGES CXX C)
 
 # The tests are built only with -DBUILD_TESTING=ON; ctest then finds them
 set(BUILD_TESTING OFF CACHE BOOL "Build the GEMS3K tests")
@@ -179,11 +179,6 @@ link_directories(${CMAKE_BINARY_DIR}/lib)
 
 if(BUILD_TESTING)
    add_subdirectory(tests)
-endif()
-
-if(BUILD_GEM2MT MATCHES ON)
-    add_subdirectory(nodearray-gem)
-    link_directories(${CMAKE_BINARY_DIR}/nodearray-gem)
 endif()
 
 if(BUILD_TOOLS)

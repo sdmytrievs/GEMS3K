@@ -16,6 +16,7 @@ if(BUILD_SOLMOD_PYTHON)
     endif()
 endif()
 
+
 # Eigen (header-only) is needed by the native solver's linear algebra.
 # With Optima, Optima is found first and brings the Eigen it was built with.
 if(USE_OPTIMA_SOLVER)
@@ -122,6 +123,7 @@ endif()
 # and autodiff 1.1.2 does not compile with it and Eigen 5.
 remove_definitions(-DAUTODIFF_EIGEN_FOUND)
 
+else()
   if(USE_SPDLOG_PRECOMPILED)
     if(NOT TARGET spdlog::spdlog)
        find_package(spdlog CONFIG REQUIRED)
