@@ -11,7 +11,7 @@ CONFIG += warn_on
 CONFIG += debug
 #CONFIG += windows
 CONFIG += console
-CONFIG += c++17
+CONFIG += c++20
 
 DEFINES += NO_NODEARRAYLEVEL
 #DEFINES += USE_NLOHMANNJSON
@@ -20,6 +20,11 @@ DEFINES += USE_THERMO_LOG
 DEFINES += OVERFLOW_EXCEPT  #compile with nan inf exceptions
 
 !win32:DEFINES += __unix
+
+!win32 {
+  INCLUDEPATH   += "/usr/local/include/eigen3"
+  DEPENDPATH   += "/usr/local/include/eigen3"
+}
 
 GEMS3K_CPP = ../GEMS3K
 GEMS3K_H   = $$GEMS3K_CPP

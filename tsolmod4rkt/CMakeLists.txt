@@ -57,13 +57,6 @@ set(SOLMOD_SOURCE_FILES
 # Compile the C++ source code into object files
 add_library(SOLMOD_OBJECT OBJECT ${SOLMOD_HEADER_FILES} ${SOLMOD_SOURCE_FILES})
 
-#if(USE_SPDLOG_PRECOMPILED)
-#   if(NOT TARGET spdlog::spdlog)
-#       find_package(spdlog CONFIG REQUIRED)
-#   endif()
-#endif()
-
-
 # Check if a shared library is to be built
 if(BUILD_SHARED_LIBS)
     # Enable automatic creation of a module definition (.def) file for a SHARED library on Windows.
@@ -71,12 +64,14 @@ if(BUILD_SHARED_LIBS)
     add_library(tsolmod4rkt SHARED $<TARGET_OBJECTS:SOLMOD_OBJECT>)
     add_library(GEMS3K::tsolmod4rkt ALIAS tsolmod4rkt)
     if(USE_THERMOFUN MATCHES ON)
-      target_compile_definitions(tsolmod4rkt PUBLIC USE_SPDLOG_PRECOMPILED)
+      #target_compile_definitions(tsolmod4rkt PUBLIC USE_SPDLOG_PRECOMPILED)
       target_link_libraries(tsolmod4rkt PUBLIC ThermoFun::ThermoFun)
     else()
+      # NO_THERMOFUN changes the layout of TNode, so programs that use the library need it too
+      target_compile_definitions(tsolmod4rkt PUBLIC NO_THERMOFUN)
       if(USE_SPDLOG_PRECOMPILED)
          target_compile_definitions(tsolmod4rkt PUBLIC USE_SPDLOG_PRECOMPILED)
-         target_link_libraries(tsolmod4rkt PUBLIC spdlog::spdlog)
+         target_link_libraries(tsolmod4rkt PUBLIC spdlog::spdlog_header_only)
       endif()
     endif()
     install( TARGETS tsolmod4rkt
@@ -102,9 +97,11 @@ if(BUILD_STATIC_LIBS)
    if(USE_THERMOFUN MATCHES ON)
      target_link_libraries(tsolmod4rkt-static PUBLIC ThermoFun::ThermoFun)
    else()
+       # NO_THERMOFUN changes the layout of TNode, so programs that use the library need it too
+       target_compile_definitions(tsolmod4rkt-static PUBLIC NO_THERMOFUN)
        if(USE_SPDLOG_PRECOMPILED)
           target_compile_definitions(tsolmod4rkt-static PUBLIC USE_SPDLOG_PRECOMPILED)
-          target_link_libraries(tsolmod4rkt-static PUBLIC spdlog::spdlog)
+          target_link_libraries(tsolmod4rkt-static PUBLIC spdlog::spdlog_header_only)
        endif()
    endif()
    install( TARGETS tsolmod4rkt-static

@@ -31,6 +31,11 @@ QMAKE_CXXFLAGS += -fPIC -Wall -Wextra -Wformat-nonliteral -Wcast-align -Wpointer
 
 }
 
+!win32 {
+  INCLUDEPATH   += "/usr/local/include/eigen3"
+  DEPENDPATH   += "/usr/local/include/eigen3"
+}
+
 GEMS3K_CPP = ../GEMS3K
 GEMS3K_H   = $$GEMS3K_CPP
 

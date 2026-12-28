@@ -7,6 +7,8 @@ list(APPEND CMAKE_PREFIX_PATH $ENV{CONDA_PREFIX})
 # A package can install its own Optima in a folder of its own (GEMS3K_OPTIMA_SUBDIR). Set before the includes below.
 set(_gems3k_optima_dir "${PACKAGE_PREFIX_DIR}/@GEMS3K_OPTIMA_SUBDIR@/@CMAKE_INSTALL_LIBDIR@/cmake/Optima")
 
+include(CMakeFindDependencyMacro)
+
 # Include the cmake targets of the project if they have not been yet.
 if(NOT TARGET GEMS3K::GEMS3K)
     include("@PACKAGE_GEMS3K_INSTALL_CONFIGDIR@/GEMS3KTargets.cmake")
@@ -15,7 +17,6 @@ endif()
 # Optima::Optima is a public dependency of the exported targets when built with it.
 # After the include above: Optima's own dependencies reset PACKAGE_PREFIX_DIR.
 if(@USE_OPTIMA_SOLVER@)
-    include(CMakeFindDependencyMacro)
     # Use the package's own Optima first.
     if(NOT "@GEMS3K_OPTIMA_SUBDIR@" STREQUAL "" AND EXISTS "${_gems3k_optima_dir}/OptimaConfig.cmake")
         # Optima_DIR is set first: find_dependency() uses an Optima_DIR from the cache before PATHS.
@@ -28,9 +29,12 @@ endif()
 
 # spdlog::spdlog is a public dependency of the exported targets when built without ThermoFun
 # (with ThermoFun, the ThermoFun package brings it in).
-if(NOT @USE_THERMOFUN@ AND @USE_SPDLOG_PRECOMPILED@)
-    include(CMakeFindDependencyMacro)
+if(@USE_THERMOFUN@)
+  find_dependency(ThermoFun CONFIG)
+else()
+  if(@USE_SPDLOG_PRECOMPILED@)
     find_dependency(spdlog CONFIG)
+  endif()
 endif()
 
 # Recommended check at the end of a cmake config file.

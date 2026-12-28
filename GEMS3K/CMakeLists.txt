@@ -10,12 +10,6 @@ file(GLOB SOURCE_FILES *.cpp)
 # Compile the C++ source code into object files
 #add_library(GEMS3K_OBJECT OBJECT ${HEADER_FILES} ${SOURCE_FILES})
 
-if(USE_SPDLOG_PRECOMPILED)
-   if(NOT TARGET spdlog::spdlog)
-       find_package(spdlog CONFIG REQUIRED)
-   endif()
-endif()
-
 # Equilibrium via the Optima library's primal-dual interior-point NLP solver, as an alternative
 # to GEMS3K's own IPM/MBR loop (solver modes AOP, SOP, ROP, HOP, SHP; see NODECODECH in databr.h
 # and ipm_optima.cpp). OFF by default; without it the native AIA/SIA paths are unchanged and the
@@ -44,15 +38,18 @@ if(BUILD_SHARED_LIBS)
        target_compile_definitions(GEMS3K PRIVATE GEMS3K_BENCHMARK_DIAGNOSTICS)
    endif()
    if(USE_THERMOFUN MATCHES ON)
-       target_compile_definitions(GEMS3K PUBLIC USE_SPDLOG_PRECOMPILED)
+       #target_compile_definitions(GEMS3K PUBLIC USE_SPDLOG_PRECOMPILED)
        target_link_libraries(GEMS3K PUBLIC ThermoFun::ThermoFun)
    else()
        # NO_THERMOFUN changes the layout of TNode, so programs that use the library need it too
        target_compile_definitions(GEMS3K PUBLIC NO_THERMOFUN)
        if(USE_SPDLOG_PRECOMPILED)
            target_compile_definitions(GEMS3K PUBLIC USE_SPDLOG_PRECOMPILED)
-           target_link_libraries(GEMS3K PUBLIC spdlog::spdlog)
+           target_link_libraries(GEMS3K PUBLIC spdlog::spdlog_header_only)
        endif()
+   endif()
+   if(BUILD_NLOHMANNJSON MATCHES ON)
+     target_compile_definitions(GEMS3K PUBLIC USE_NLOHMANNJSON)
    endif()
 
    install( TARGETS GEMS3K
@@ -87,11 +84,16 @@ if(BUILD_STATIC_LIBS)
      target_link_libraries(GEMS3K-static PUBLIC ThermoFun::ThermoFun)
    else()
      target_compile_definitions(GEMS3K-static PUBLIC NO_THERMOFUN)
-   endif()
    #if(USE_SPDLOG_PRECOMPILED)
    #   target_compile_definitions(GEMS3K-static PUBLIC USE_SPDLOG_PRECOMPILED)
-   #   target_link_libraries(GEMS3K-static PUBLIC spdlog::spdlog)
+   #   target_link_libraries(GEMS3K-static PUBLIC spdlog::spdlog_header_only)
    #endif()
+   endif()
+
+   if(BUILD_NLOHMANNJSON MATCHES ON)
+      target_compile_definitions(GEMS3K-static PUBLIC USE_NLOHMANNJSON)
+   endif()
+
    install( TARGETS GEMS3K-static
            EXPORT GEMS3KTargets DESTINATION "lib" COMPONENT libraries)
 endif()

@@ -10,7 +10,7 @@ CONFIG -= qt
 CONFIG -= warn_on
 CONFIG += debug
 CONFIG += console
-CONFIG += c++17
+CONFIG += c++20
 
 
 #DEFINES += NO_NODEARRAYLEVEL
@@ -28,6 +28,11 @@ QMAKE_CXXFLAGS += -Wall -Wextra -Wformat-nonliteral -Wcast-align -Wpointer-arith
  -Wcast-qual -Wshadow -Wwrite-strings -Wno-unused-parameter \
  -Wfloat-equal -pedantic -ansi
 
+}
+
+!win32 {
+  INCLUDEPATH   += "/usr/local/include/eigen3"
+  DEPENDPATH   += "/usr/local/include/eigen3"
 }
 
 GEMS3K_CPP = ../GEMS3K
