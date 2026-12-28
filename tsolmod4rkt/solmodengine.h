@@ -41,6 +41,8 @@ struct AddSolutionData {
     double *arG0=nullptr;
     double *arFWGT=nullptr;
     double *arX=nullptr;
+    double *arS0=nullptr;    ///< standard molar entropies, or nullptr
+    double *arCp0=nullptr;   ///< standard molar heat capacities, or nullptr
 };
 
 /// Decorator for TSolMod and derived classes implementing built-in models of mixing
