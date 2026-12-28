@@ -601,12 +601,8 @@ case DC_SCM_SPECIES:
             // pa_PhaseSmoothingNear, pa_PhaseSmoothingFlips: the low limit pa_PhaseSmoothingMin acts only near the
             // solution and only on a species whose change keeps flipping sign; otherwise the aqueous limit is used.
             long int& flips = smoothFlips_[(size_t)j];
-            if( dF0 * prevD[(size_t)j] < 0. ) {
-                flips++;
-            }
-            else if( dF0 * prevD[(size_t)j] > 0. ) {
-                flips = 0;
-            }
+            if( dF0 * prevD[(size_t)j] < 0. ) flips++;
+            else if( dF0 * prevD[(size_t)j] > 0. ) flips = 0;
             const double nearLimit = base_param()->PhaseSmoothingNear;
             if( ( nearLimit > 0. && !( pm.PCI > 0. && pm.PCI < nearLimit ) ) || flips < base_param()->PhaseSmoothingFlips )
                 SmoSensT = std::max( SmoSensT, base_param()->AqSmoothingMin );
