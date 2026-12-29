@@ -91,13 +91,6 @@ if(USE_THERMOFUN MATCHES ON)
     endif()
   endif()
 
-  #find_package(ChemicalFun REQUIRED)
-  #if(NOT ChemicalFun_FOUND)
-  #  message(FATAL_ERROR "ChemicalFun library not found")
-  #else()
-  #  message(STATUS "Found ChemicalFun v${ChemicalFun_VERSION}")
-  #endif()
-
 # Find the autodiff library (header-only); fetch it if it is not installed (not needed with -DTFUN_USE_AUTODIFF=OFF)
 #if(NOT TFUN_USE_AUTODIFF)
 #    message(STATUS "Building without autodiff: the models use plain numbers, all derivatives are 0")

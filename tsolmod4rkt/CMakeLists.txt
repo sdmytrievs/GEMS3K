@@ -64,7 +64,6 @@ if(BUILD_SHARED_LIBS)
     add_library(tsolmod4rkt SHARED $<TARGET_OBJECTS:SOLMOD_OBJECT>)
     add_library(GEMS3K::tsolmod4rkt ALIAS tsolmod4rkt)
     if(USE_THERMOFUN MATCHES ON)
-      #target_compile_definitions(tsolmod4rkt PUBLIC USE_SPDLOG_PRECOMPILED)
       target_link_libraries(tsolmod4rkt PUBLIC ThermoFun::ThermoFun)
     else()
       # NO_THERMOFUN changes the layout of TNode, so programs that use the library need it too
